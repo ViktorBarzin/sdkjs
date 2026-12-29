@@ -185,6 +185,12 @@
     }
   };
 
+  CDocsCoApi.prototype.authEarly = function(openCmd) {
+    if (this._CoAuthoringApi && this._onlineWork) {
+      this._CoAuthoringApi.authEarly(openCmd);
+    }
+  };
+
   CDocsCoApi.prototype.auth = function(isViewer, opt_openCmd, opt_isIdle) {
     if (this._CoAuthoringApi && this._onlineWork) {
       this._CoAuthoringApi.auth(isViewer, opt_openCmd, opt_isIdle);
@@ -592,6 +598,10 @@
     this._waitingForResponse = {};
 
     this.isLicenseInit = false;
+    // authEarly sent the auth, and auth has not been called since (see authEarly)
+    this._isEarlyAuth = false;
+    // Server messages held since authEarly
+    this._earlyAuthMessages = null;
     this._locks = {};
     this._msgBuffer = [];
     this._msgInputBuffer = [];
@@ -1742,7 +1752,35 @@
   };
   // Authorization (it must be done after setting the editor state to view-mode)
   DocsCoApi.prototype.auth = function(isViewer, opt_openCmd, opt_isIdle) {
+    if (this._isEarlyAuth) {
+      // authEarly already sent the auth: hand over the answers that arrived since
+      this._isEarlyAuth = false;
+      this._releaseEarlyAuthMessages();
+      return;
+    }
     this._send(this.getAuthCommand(opt_openCmd, opt_isIdle));
+  };
+  // Sends the auth with the open command before the editor calls auth, so that the server opens, or converts, the
+  // document while the editor builds its interface. The server's answers are held until auth is called, so the editor
+  // gets them in the same order and state as if the auth had been sent then. The hold also ends after
+  // maxEarlyAuthMessages messages, so that a page that never calls auth does not keep them all, and when the connection
+  // closes. An explicit close hands them over, so that the reason for the close is not lost; a close that socket.io
+  // reconnects from drops them, as they belong to the lost connection. After a close, auth sends the auth again.
+  DocsCoApi.prototype.authEarly = function(openCmd) {
+    if (this._isAuth || this._isEarlyAuth) {
+      return;
+    }
+    this._send(this.getAuthCommand(openCmd));
+    this._isEarlyAuth = true;
+    this._earlyAuthMessages = [];
+  };
+  DocsCoApi.prototype.maxEarlyAuthMessages = 1000;
+  DocsCoApi.prototype._releaseEarlyAuthMessages = function() {
+    var messages = this._earlyAuthMessages;
+    this._earlyAuthMessages = null;
+    for (var i = 0; messages && i < messages.length; ++i) {
+      this._onServerMessage(messages[i]);
+    }
   };
   function CNativeSocket(settings)
   {
@@ -1857,7 +1895,7 @@
         t.onDisconnect("reconnect_failed", c_oCloseCode.reconnectFailed);
       });
       socket.on("message", function (data) {
-        t._onServerMessage(data);
+        t._onSocketMessage(data);
       });
       this.socketio = socket;
       return socket;
@@ -1866,6 +1904,18 @@
 	DocsCoApi.prototype._onServerOpen = function () {
 		this._state = ConnectionState.WaitAuth;
 		this.onFirstConnect();
+	};
+	DocsCoApi.prototype._onSocketMessage = function (data) {
+		// The server waits for the ack of each authChanges part before it sends the next one, to this and to other
+		// connections. Handling it only stores the part until the auth answer is handled, so it is not held.
+		if (!this._earlyAuthMessages || 'authChanges' === data['type']) {
+			this._onServerMessage(data);
+			return;
+		}
+		this._earlyAuthMessages.push(data);
+		if (this._earlyAuthMessages.length >= this.maxEarlyAuthMessages) {
+			this._releaseEarlyAuthMessages();
+		}
 	};
 	DocsCoApi.prototype._onServerMessage = function (data) {
 		//TODO: add checks and error handling
@@ -1952,6 +2002,17 @@
 		}
 	};
 	DocsCoApi.prototype._onServerClose = function (explicit) {
+		var wasEarlyAuth = this._isEarlyAuth;
+		this._isEarlyAuth = false;
+		if (explicit) {
+			// The messages that came before the close, such as the reason for it, are not lost
+			this._releaseEarlyAuthMessages();
+		} else if (wasEarlyAuth) {
+			// The answers belong to the lost connection: the reconnect opens the document again, as without authEarly.
+			// The server sends the authChanges parts again, so the parts of the lost connection go too.
+			this._earlyAuthMessages = null;
+			this._authChanges = [];
+		}
 		if (ConnectionState.SaveChanges === this._state) {
 			// We were saving changes and the connection broke
 			this._isReSaveAfterAuth = true;
