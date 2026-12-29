@@ -1404,12 +1404,13 @@
 		// Change the state type (to opening)
 		this.advancedOptionsAction = AscCommon.c_oAscAdvancedOptionsAction.Open;
 
-		//todo auth on connection
-		this.CoAuthoringApi.auth(this.getViewMode(), this._getOpenCmd());
-
 		if (!isRepeat) {
 			this.sync_StartAction(c_oAscAsyncActionType.BlockInteraction, c_oAscAsyncAction.Open);
 		}
+
+		//todo auth on connection
+		// After the open action has started: if _authEarly sent the auth, this hands over the server's answers now
+		this.CoAuthoringApi.auth(this.getViewMode(), this._getOpenCmd());
 
         if (this.DocInfo.get_Encrypted() && window["AscDesktopEditor"] && !window["AscDesktopEditor"]["IsLocalFile"](true))
         {
@@ -1879,8 +1880,17 @@
 					this.isAnonymousSupport = this.licenseResult['isAnonymousSupport'];
 				}
 			}
+			this._authEarly(oResult);
 			this.sendEvent('asc_onGetEditorPermissions', oResult);
 		}
+	};
+	// The editor calls asc_LoadDocument, which sends the auth that makes the server open the document, after it has
+	// built its interface for these permissions (0.4-0.7 s). Send the auth now; asc_LoadDocument hands over the answers.
+	baseEditorsApi.prototype._authEarly                          = function(permissions)
+	{
+		if (this.isDocumentLoadComplete || this.VersionHistory || !permissions.asc_getCanOpenDocument())
+			return;
+		this.CoAuthoringApi.authEarly(this._getOpenCmd());
 	};
 	// GoTo
 	baseEditorsApi.prototype.goTo                                = function(options)

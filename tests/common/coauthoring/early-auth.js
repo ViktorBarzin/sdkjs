@@ -120,4 +120,57 @@ $(function () {
 		coApi.auth(false, openCmd);
 		assert.deepEqual(sentTypes(coApi), ["auth"], "auth is not sent again");
 	});
+
+	QUnit.module("Editor sends the open auth early");
+
+	function createEditor(licenseType) {
+		const editor = new AscCommon.baseEditorsApi({});
+		editor.DocInfo = new Asc.asc_CDocInfo();
+		editor.CoAuthoringApi._onlineWork = true;
+		const coApi = editor.CoAuthoringApi._CoAuthoringApi;
+		const user = new AscCommon.asc_CUser();
+		user.setId("user");
+		coApi._user = user;
+		editor.events = [];
+		coApi._send = function (data) {
+			editor.events.push("send " + data["type"]);
+		};
+		coApi.onWarning = function () {
+			editor.events.push("handle answer");
+		};
+		const eventNames = {"asc_onGetEditorPermissions": "permissions", "asc_onStartAction": "start open"};
+		editor.sendEvent = function (name) {
+			if (eventNames[name]) {
+				editor.events.push(eventNames[name]);
+			}
+		};
+		editor.licenseResult = {"type": licenseType};
+		editor.isOnLoadLicense = true;
+		return editor;
+	}
+
+	QUnit.test("The auth goes out before the permissions event and the answers after the open starts", function (assert) {
+		const editor = createEditor(Asc.c_oLicenseResult.Success);
+		editor._onEndPermissions();
+		editor.CoAuthoringApi._CoAuthoringApi._onSocketMessage(warning(1));
+		editor.asc_LoadDocument();
+		assert.deepEqual(editor.events, ["send auth", "permissions", "start open", "handle answer"]);
+	});
+
+	QUnit.test("With a license that does not open the document, the auth waits for asc_LoadDocument", function (assert) {
+		const editor = createEditor(Asc.c_oLicenseResult.Expired);
+		editor._onEndPermissions();
+		assert.deepEqual(editor.events, ["permissions"]);
+		editor.asc_LoadDocument();
+		assert.deepEqual(editor.events, ["permissions", "start open", "send auth"]);
+	});
+
+	QUnit.test("asc_getCanOpenDocument is false only for the licenses that stop the open", function (assert) {
+		const refused = ["Error", "Expired", "ExpiredTrial", "ExpiredLimited", "NotBefore"];
+		const permissions = new AscCommon.asc_CAscEditorPermissions();
+		for (const name in Asc.c_oLicenseResult) {
+			permissions.setLicenseType(Asc.c_oLicenseResult[name]);
+			assert.strictEqual(permissions.asc_getCanOpenDocument(), -1 === refused.indexOf(name), name);
+		}
+	});
 });

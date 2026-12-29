@@ -534,6 +534,13 @@ function (window, undefined) {
 	asc_CAscEditorPermissions.prototype.asc_getIsBeta = function () {
 		return this.betaVersion === 'true';
 	};
+	// False for the licenses with which the editors do not open the document
+	asc_CAscEditorPermissions.prototype.asc_getCanOpenDocument = function () {
+		var type = this.licenseType;
+		return !(c_oLicenseResult.Expired === type || c_oLicenseResult.Error === type ||
+			c_oLicenseResult.ExpiredTrial === type || c_oLicenseResult.NotBefore === type ||
+			c_oLicenseResult.ExpiredLimited === type);
+	};
 
 	asc_CAscEditorPermissions.prototype.setLicenseType = function (v) {
 		this.licenseType = v;
@@ -8332,6 +8339,7 @@ function (window, undefined) {
 	prot["asc_getBuildNumber"] = prot.asc_getBuildNumber;
 	prot["asc_getLiveViewerSupport"] = prot.asc_getLiveViewerSupport;
 	prot["asc_getIsBeta"] = prot.asc_getIsBeta;
+	prot["asc_getCanOpenDocument"] = prot.asc_getCanOpenDocument;
 
 	window["AscCommon"].asc_CAxNumFmt = asc_CAxNumFmt;
 	prot = asc_CAxNumFmt.prototype;
